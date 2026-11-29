@@ -9,8 +9,9 @@ What it does
   1. Downloads the latest "Real time Air Quality Index from various locations" records
      from data.gov.in (CPCB) page by page.
   2. Rebuilds the AQ_DATA object in the same shape the app already uses.
-  3. Rewrites DATA_REFRESHED to the current India time, so the "Last refreshed" badge
-     shows the day you actually refreshed. It never invents a date.
+  3. Rewrites DATA_REFRESHED to the newest CPCB last_update in the downloaded data (falls
+     back to the current India time if the records carry none), so the "Last refreshed"
+     badge shows the real age of the readings. It never invents a date.
   4. Keeps a backup copy (<file>.bak) and refuses to write if the download looks incomplete.
 
 Test without the network:  python3 refresh_airwatch_data.py file.html --from-json records.json
@@ -68,6 +69,18 @@ def transform(records):
     return out
 
 
+def data_timestamp(records):
+    """Newest CPCB last_update in the records (dd-mm-yyyy HH:MM:SS, India time), as ISO text."""
+    best = None
+    for r in records:
+        try:
+            t = datetime.strptime(str(r.get("last_update", "")).strip(), "%d-%m-%Y %H:%M:%S")
+        except ValueError:
+            continue
+        best = t if best is None or t > best else best
+    return best.replace(tzinfo=IST).isoformat(timespec="seconds") if best else None
+
+
 def count(data):
     return sum(len(v) for st in data.values() for v in st.values())
 
@@ -92,7 +105,7 @@ def main():
     marker = "const AQ_DATA = "
     i = html.index(marker) + len(marker)
     _, end = json.JSONDecoder().raw_decode(html[i:])
-    stamp = datetime.now(IST).isoformat(timespec="seconds")
+    stamp = data_timestamp(records) or datetime.now(IST).isoformat(timespec="seconds")
     new = html[:i] + json.dumps(data, separators=(",", ":"), ensure_ascii=False) + html[i + end:]
     new, k = re.subn(r'const DATA_REFRESHED = "[^"]*";', f'const DATA_REFRESHED = "{stamp}";', new)
     if k != 1:
